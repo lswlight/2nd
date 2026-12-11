@@ -18,6 +18,11 @@ concurrency:
   group: instagram-publish
   cancel-in-progress: false
 
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  IG_USER_ID: ${{ vars.IG_USER_ID }}
+  IG_USERNAME: ${{ vars.IG_USERNAME || 'yswlight' }}
+
 jobs:
   plan:
     runs-on: ubuntu-latest
