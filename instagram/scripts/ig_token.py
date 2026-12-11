@@ -1,7 +1,7 @@
 """연결 확인과 장기 토큰 갱신.
 
   python ig_token.py check     연결된 계정과 게시 한도만 확인 (아무것도 바꾸지 않음)
-  python ig_token.py refresh   토큰을 60일 연장. 새 토큰 글자가 달라지면 GITHUB_ENV 로 넘겨
+  python ig_token.py refresh   Instagram 로그인 토큰이면 60일 연장 (통합 로그인 토큰은 만료가 없어 확인만). 새 토큰 글자가 달라지면 GITHUB_ENV 로 넘겨
                                다음 단계에서 시크릿을 바꾼다.
 
 장기 토큰은 발급 후 24시간이 지나야 갱신할 수 있고, 60일 안에 갱신하지 않으면 만료된다.
@@ -33,6 +33,15 @@ def check():
 def refresh(state_file):
     old = ig_api.token()
     check()
+    Path(state_file).parent.mkdir(parents=True, exist_ok=True)
+    if not ig_api.is_instagram_login(old):
+        # 통합 로그인(시스템 사용자) 토큰은 만료가 없어 갱신하지 않는다.
+        ig_api.log("통합 로그인 토큰이라 만료가 없습니다. 갱신하지 않고 연결만 확인했습니다.")
+        Path(state_file).write_text(
+            f"마지막 연결 확인: {dt.datetime.now(KST):%Y-%m-%d %H:%M} KST (만료 없는 토큰)\n",
+            encoding="utf-8",
+        )
+        return
     res = ig_api.call(
         "GET", "refresh_access_token", {"grant_type": "ig_refresh_token"}, tok=old
     )

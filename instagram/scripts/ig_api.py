@@ -1,7 +1,15 @@
-"""Instagram API (Instagram 로그인 방식) 공통 도우미.
+"""Instagram API 공통 도우미.
 
-표준 라이브러리만 쓴다. 토큰은 환경 변수 IG_ACCESS_TOKEN 에서만 읽고,
-어떤 경우에도 화면(로그)에 찍지 않는다.
+두 가지 토큰을 모두 받는다.
+- 통합 로그인(Unified login) / 시스템 사용자 토큰: 보통 "EA" 로 시작, graph.facebook.com 사용, 만료 없음.
+- Instagram 로그인 토큰: "IG" 로 시작, graph.instagram.com 사용, 60일마다 갱신.
+
+표준 라이브러리만 쓴다. 토큰은 환경 변수 IG_ACCESS_TOKEN 에서만 읽고 로그에 찍지 않는다.
+선택 환경 변수:
+  IG_USER_ID     게시할 인스타 계정의 ID (비우면 자동으로 찾음)
+  IG_USERNAME    계정이 여러 개 잡힐 때 고를 사용자 이름 (예: yswlight)
+  IG_API_HOST    호스트를 직접 지정할 때 (예: https://graph.facebook.com)
+  GRAPH_VERSION  예: v24.0 (비우면 기본 버전)
 """
 import json
 import os
@@ -11,8 +19,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-HOST = "https://graph.instagram.com"
-# 비워 두면 앱 기본 버전을 쓴다. 특정 버전이 필요하면 GRAPH_VERSION=v24.0 처럼 지정.
 VERSION = os.environ.get("GRAPH_VERSION", "").strip().strip("/")
 
 
@@ -30,9 +36,25 @@ def token():
     return t
 
 
-def _url(path):
+def is_instagram_login(tok=None):
+    """Instagram 로그인 방식 토큰이면 True (60일 갱신 필요)."""
+    host = os.environ.get("IG_API_HOST", "").strip()
+    if host:
+        return "graph.instagram.com" in host
+    return (tok or token()).startswith("IG")
+
+
+def _host(tok):
+    host = os.environ.get("IG_API_HOST", "").strip().rstrip("/")
+    if host:
+        return host
+    return "https://graph.instagram.com" if is_instagram_login(tok) else "https://graph.facebook.com"
+
+
+def _url(path, tok):
     path = path.lstrip("/")
-    return f"{HOST}/{VERSION}/{path}" if VERSION else f"{HOST}/{path}"
+    base = _host(tok)
+    return f"{base}/{VERSION}/{path}" if VERSION else f"{base}/{path}"
 
 
 def _scrub(text, tok):
@@ -46,9 +68,9 @@ def call(method, path, params=None, tok=None, retries=2):
     params["access_token"] = tok
     data = urllib.parse.urlencode(params).encode()
     if method == "GET":
-        req = urllib.request.Request(_url(path) + "?" + data.decode(), method="GET")
+        req = urllib.request.Request(_url(path, tok) + "?" + data.decode(), method="GET")
     else:
-        req = urllib.request.Request(_url(path), data=data, method="POST")
+        req = urllib.request.Request(_url(path, tok), data=data, method="POST")
     last = None
     for attempt in range(retries + 1):
         try:
@@ -66,9 +88,55 @@ def call(method, path, params=None, tok=None, retries=2):
     raise ApiError(f"{method} {path} 실패 - {last}")
 
 
+def _try(path, params):
+    try:
+        return call("GET", path, params, retries=0)
+    except ApiError as e:
+        log(f"  (확인: {path} 에서 찾지 못함 - {str(e)[:200]})")
+        return {}
+
+
+def find_ig_accounts():
+    """통합 로그인 토큰으로 연결된 인스타 계정 후보를 찾는다. [(id, username), ...]"""
+    found = {}
+    res = _try("me/assigned_instagram_accounts", {"fields": "id,username"})
+    for a in res.get("data", []):
+        if a.get("id"):
+            found[a["id"]] = a.get("username")
+    if not found:
+        res = _try("me/accounts", {"fields": "instagram_business_account{id,username}"})
+        for page in res.get("data", []):
+            a = page.get("instagram_business_account") or {}
+            if a.get("id"):
+                found[a["id"]] = a.get("username")
+    return list(found.items())
+
+
 def me():
-    """연결된 계정의 user_id, username."""
-    return call("GET", "me", {"fields": "user_id,username,account_type"})
+    """게시할 계정의 user_id, username."""
+    tok = token()
+    if is_instagram_login(tok):
+        r = call("GET", "me", {"fields": "user_id,username,account_type"})
+        return {"user_id": r.get("user_id") or r.get("id"), "username": r.get("username"),
+                "account_type": r.get("account_type")}
+
+    uid = os.environ.get("IG_USER_ID", "").strip()
+    if not uid:
+        want = os.environ.get("IG_USERNAME", "").strip().lstrip("@").lower()
+        cands = find_ig_accounts()
+        if want:
+            cands = [c for c in cands if (c[1] or "").lower() == want] or cands
+        if not cands:
+            raise ApiError(
+                "토큰으로 인스타 계정을 찾지 못했습니다. 토큰을 만들 때 Instagram 계정을 자산으로 "
+                "선택했는지 확인하거나, 저장소 변수 IG_USER_ID 에 계정 ID를 넣어 주세요."
+            )
+        if len(cands) > 1:
+            names = ", ".join(f"@{n} ({i})" for i, n in cands)
+            raise ApiError(f"인스타 계정이 여러 개입니다: {names}. 저장소 변수 IG_USERNAME 을 정해 주세요.")
+        uid = cands[0][0]
+    info = call("GET", uid, {"fields": "username"})
+    return {"user_id": uid, "username": info.get("username"), "account_type": "통합 로그인"}
 
 
 def log(msg):
