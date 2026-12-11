@@ -1,0 +1,93 @@
+name: 인스타 게시
+
+# 대기열(instagram/queue)에서 게시 시각(publish_at.txt)이 지난 게시물을 올린다.
+# publish_at.txt 가 없는 폴더는 초안이라 절대 올리지 않는다.
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # 30분마다 확인
+  push:
+    branches: [main]
+    paths: ["instagram/queue/**"]
+  workflow_dispatch:
+    inputs:
+      folder:
+        description: "지금 바로 올릴 대기열 폴더 이름 (instagram/queue 아래)"
+        required: true
+
+concurrency:
+  group: instagram-publish
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      count: ${{ steps.stage.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - id: stage
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          FORCE_FOLDER: ${{ github.event.inputs.folder }}
+        run: python instagram/scripts/ig_publish.py stage instagram/queue "$RUNNER_TEMP/site" "$RUNNER_TEMP/manifest.json"
+      - name: 잘못된 게시물 기록 저장
+        run: |
+          if [ -n "$(git status --porcelain instagram)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A instagram
+            git commit -m "인스타 대기열: 오류 기록"
+            git pull --rebase origin main && git push origin HEAD:main
+          fi
+
+  publish:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 올릴 미디어 모으기
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          FORCE_FOLDER: ${{ github.event.inputs.folder }}
+        run: python instagram/scripts/ig_publish.py stage instagram/queue _site "$RUNNER_TEMP/manifest.json"
+      # 인스타그램은 공개 주소에서 미디어를 가져가므로 GitHub Pages 로 잠시 공개한다.
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: 인스타그램에 게시
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: python instagram/scripts/ig_publish.py publish instagram/queue instagram/posted "$RUNNER_TEMP/manifest.json" "${{ steps.deploy.outputs.page_url }}"
+      - name: 게시 기록 저장
+        if: always()
+        run: |
+          rm -rf _site
+          if [ -n "$(git status --porcelain instagram)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A instagram
+            git commit -m "인스타 게시 기록"
+            git pull --rebase origin main && git push origin HEAD:main
+          fi
