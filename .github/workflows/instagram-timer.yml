@@ -1,0 +1,47 @@
+name: 인스타 게시 시각 맞추기
+
+# GitHub 예약 실행(cron)은 몇 시간씩 늦거나 건너뛸 수 있다.
+# 대기열에 게시물이 들어오면 게시 시각까지 기다렸다가 '인스타 게시'를 바로 실행한다.
+# 6시간 넘게 남았으면 5시간 30분 기다린 뒤 자신을 다시 실행해 이어서 기다린다.
+on:
+  push:
+    branches: [main]
+    paths: ["instagram/queue/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: instagram-timer
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  wait:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - id: next
+        run: python3 instagram/scripts/ig_timer.py >> "$GITHUB_OUTPUT"
+      - name: 게시 시각까지 기다리기
+        if: steps.next.outputs.folder != ''
+        run: echo "다음 게시물 ${{ steps.next.outputs.folder }}, ${{ steps.next.outputs.wait }}초 기다림"; sleep ${{ steps.next.outputs.wait }}
+      - name: 게시 실행
+        if: steps.next.outputs.folder != '' && steps.next.outputs.due == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run instagram-publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f folder="${{ steps.next.outputs.folder }}"
+      - name: 다음 게시물 기다리기 다시 시작
+        if: steps.next.outputs.folder != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ steps.next.outputs.due }}" = "true" ]; then sleep 300; fi
+          gh workflow run instagram-timer.yml --repo "$GITHUB_REPOSITORY" --ref main

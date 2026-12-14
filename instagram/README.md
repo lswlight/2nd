@@ -9,7 +9,8 @@
 |---|---|
 | `instagram/queue/<이름>/` | 올릴 게시물 하나 = 폴더 하나 |
 | `instagram/posted/` | 올린 뒤 남는 기록(캡션, 게시물 주소). 미디어 파일은 용량을 아끼려고 지웁니다 |
-| `.github/workflows/instagram-publish.yml` | 30분마다 대기열을 보고 시각이 된 게시물을 올림. 수동 실행도 가능 |
+| `.github/workflows/instagram-publish.yml` | 대기열에서 시각이 된 게시물을 올림. 수동 실행도 가능 (30분 예약 실행은 늦거나 건너뛸 수 있어 보조용) |
+| `.github/workflows/instagram-timer.yml` | 대기열에 게시물이 들어오면 게시 시각까지 기다렸다가 '인스타 게시'를 바로 실행 (길면 5시간 30분씩 이어서 기다림) |
 | `.github/workflows/instagram-token.yml` | 매주 월요일 연결 확인(Instagram 로그인 토큰이면 60일 연장). 수동 실행 `check` |
 
 ### 게시물 폴더
